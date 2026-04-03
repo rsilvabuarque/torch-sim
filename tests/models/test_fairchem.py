@@ -47,6 +47,17 @@ def test_task_initialization(task_name: str) -> None:
     assert hasattr(model, "predictor")
 
 
+def test_per_atom_energies_require_task_name() -> None:
+    """Per-atom energies need a dataset name to request untrained tasks."""
+    with pytest.raises(ValueError, match="requires task_name"):
+        FairChemModel(
+            model="uma-s-1p1",
+            task_name=None,
+            compute_per_atom_energies=True,
+            device=torch.device("cpu"),
+        )
+
+
 @pytest.mark.skipif(
     get_token() is None, reason="Requires HuggingFace authentication for UMA model access"
 )
@@ -184,6 +195,44 @@ def test_stress_computation(*, compute_stress: bool) -> None:
         assert torch.isfinite(results["stress"]).all()
     else:
         assert "stress" not in results
+
+
+@pytest.mark.skipif(
+    get_token() is None, reason="Requires HuggingFace authentication for UMA model access"
+)
+def test_per_atom_energies_computation() -> None:
+    """Test UMA per-atom energies are returned and sum to system energy."""
+    systems = [bulk("Si", "diamond", a=5.43), bulk("Al", "fcc", a=4.05)]
+    state = ts.io.atoms_to_state(systems, device=DEVICE, dtype=DTYPE)
+
+    model = FairChemModel(
+        model="uma-s-1p1",
+        task_name="omat",
+        device=DEVICE,
+        compute_per_atom_energies=True,
+    )
+    results = model(state)
+
+    assert "energies" in results
+    assert results["energies"].shape == (sum(len(s) for s in systems),)
+    assert torch.isfinite(results["energies"]).all()
+
+    per_system_energy = torch.zeros(
+        state.n_systems,
+        device=results["energies"].device,
+        dtype=results["energies"].dtype,
+    )
+    per_system_energy = per_system_energy.index_add(
+        0,
+        state.system_idx.to(device=per_system_energy.device),
+        results["energies"],
+    )
+    torch.testing.assert_close(
+        per_system_energy.to(dtype=results["energy"].dtype),
+        results["energy"],
+        rtol=1e-5,
+        atol=1e-5,
+    )
 
 
 @pytest.mark.skipif(

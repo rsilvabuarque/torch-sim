@@ -47,6 +47,17 @@ def _configure_reporter(
         "kinetic_energy": lambda state: ts.calc_kinetic_energy(
             velocities=state.velocities, masses=state.masses
         ),
+        "per_atom_kinetic_energy": lambda state: ts.calc_per_atom_kinetic_energy(
+            velocities=state.velocities, masses=state.masses
+        ),
+        "per_atom_potential_energy": lambda state, model: model(state)["energies"],
+        "per_atom_total_energy": (
+            lambda state, model: model(state)["energies"]
+            + ts.calc_per_atom_kinetic_energy(
+                velocities=state.velocities,
+                masses=state.masses,
+            )
+        ),
         "temperature": lambda state: state.calc_temperature(),
         "max_force": ts.system_wise_max_force,
     }

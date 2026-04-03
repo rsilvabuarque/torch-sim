@@ -78,6 +78,7 @@ from torch_sim.optimizers.cell_filters import (
 from torch_sim.properties.correlations import CorrelationCalculator
 from torch_sim.quantities import (
     calc_kinetic_energy,
+    calc_per_atom_kinetic_energy,
     calc_kT,
     calc_temperature,
     get_pressure,
@@ -140,6 +141,7 @@ __all__ = [
     "bfgs_step",
     "calc_kT",
     "calc_kinetic_energy",
+    "calc_per_atom_kinetic_energy",
     "calc_temperature",
     "concatenate_states",
     "constraints",

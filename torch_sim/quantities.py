@@ -139,6 +139,38 @@ def calc_kinetic_energy(
     )
 
 
+def calc_per_atom_kinetic_energy(
+    *,
+    masses: torch.Tensor,
+    momenta: torch.Tensor | None = None,
+    velocities: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """Compute translational kinetic energy per atom.
+
+    This matches LAMMPS ``compute ke/atom`` semantics for translational KE:
+    ``0.5 * m * v^2``.
+
+    Args:
+        masses (torch.Tensor): Particle masses, shape (n_particles,)
+        momenta (torch.Tensor | None): Particle momenta, shape (n_particles, n_dim)
+        velocities (torch.Tensor | None): Particle velocities, shape (n_particles, n_dim)
+
+    Returns:
+        torch.Tensor: Per-atom kinetic energies with shape (n_particles,)
+    """
+    if not ((momenta is not None) ^ (velocities is not None)):
+        raise ValueError("Must pass either one of momenta or velocities")
+
+    if momenta is None and velocities is not None:
+        squared_term = torch.square(velocities) * masses.unsqueeze(-1)
+    elif momenta is not None and velocities is None:
+        squared_term = torch.square(momenta) / masses.unsqueeze(-1)
+    else:
+        raise ValueError("Must pass either one of momenta or velocities")
+
+    return 0.5 * torch.sum(squared_term, dim=-1)
+
+
 def get_pressure(
     stress: torch.Tensor,
     kinetic_energy: float | torch.Tensor,

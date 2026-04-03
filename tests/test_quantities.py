@@ -9,6 +9,7 @@ from tests.conftest import DEVICE, DTYPE
 from torch_sim.quantities import (
     calc_heat_flux,
     calc_kinetic_energy,
+    calc_per_atom_kinetic_energy,
     calc_kT,
     calc_temperature,
 )
@@ -201,6 +202,24 @@ def test_calc_kinetic_energy_single_system(single_system_data: dict[str, Tensor]
     assert torch.allclose(ke_mom, single_system_data["ke"])
 
 
+def test_calc_per_atom_kinetic_energy_single_system(
+    single_system_data: dict[str, Tensor],
+) -> None:
+    ke_atoms_vel = calc_per_atom_kinetic_energy(
+        masses=single_system_data["masses"],
+        velocities=single_system_data["velocities"],
+    )
+    ke_atoms_mom = calc_per_atom_kinetic_energy(
+        masses=single_system_data["masses"],
+        momenta=single_system_data["momenta"],
+    )
+
+    expected = torch.tensor([1.5, 12.0], device=DEVICE, dtype=DTYPE)
+    assert torch.allclose(ke_atoms_vel, expected)
+    assert torch.allclose(ke_atoms_mom, expected)
+    assert torch.allclose(ke_atoms_vel.sum(), single_system_data["ke"])
+
+
 def test_calc_kinetic_energy_batched_system(
     batched_system_data: dict[str, Tensor],
 ) -> None:
@@ -221,6 +240,30 @@ def test_calc_kinetic_energy_batched_system(
     assert torch.allclose(ke_mom, batched_system_data["ke"])
 
 
+def test_calc_per_atom_kinetic_energy_batched_system(
+    batched_system_data: dict[str, Tensor],
+) -> None:
+    ke_atoms_vel = calc_per_atom_kinetic_energy(
+        masses=batched_system_data["masses"],
+        velocities=batched_system_data["velocities"],
+    )
+    ke_atoms_mom = calc_per_atom_kinetic_energy(
+        masses=batched_system_data["masses"],
+        momenta=batched_system_data["momenta"],
+    )
+
+    expected = torch.tensor([1.5, 1.5, 12.0, 12.0], device=DEVICE, dtype=DTYPE)
+    assert torch.allclose(ke_atoms_vel, expected)
+    assert torch.allclose(ke_atoms_mom, expected)
+
+    ke_system = torch.segment_reduce(
+        ke_atoms_vel,
+        reduce="sum",
+        lengths=torch.bincount(batched_system_data["system_idx"]),
+    )
+    assert torch.allclose(ke_system, batched_system_data["ke"])
+
+
 def test_calc_kinetic_energy_errors(single_system_data: dict[str, Tensor]) -> None:
     with pytest.raises(ValueError, match="Must pass either one of momenta or velocities"):
         calc_kinetic_energy(
@@ -231,6 +274,20 @@ def test_calc_kinetic_energy_errors(single_system_data: dict[str, Tensor]) -> No
 
     with pytest.raises(ValueError, match="Must pass either one of momenta or velocities"):
         calc_kinetic_energy(masses=single_system_data["masses"])
+
+
+def test_calc_per_atom_kinetic_energy_errors(
+    single_system_data: dict[str, Tensor],
+) -> None:
+    with pytest.raises(ValueError, match="Must pass either one of momenta or velocities"):
+        calc_per_atom_kinetic_energy(
+            masses=single_system_data["masses"],
+            momenta=single_system_data["momenta"],
+            velocities=single_system_data["velocities"],
+        )
+
+    with pytest.raises(ValueError, match="Must pass either one of momenta or velocities"):
+        calc_per_atom_kinetic_energy(masses=single_system_data["masses"])
 
 
 def test_calc_kt_single_system(single_system_data: dict[str, Tensor]) -> None:

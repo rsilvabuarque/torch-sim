@@ -25,6 +25,7 @@ try:
     from fairchem.core.calculate.ase_calculator import UMATask
     from fairchem.core.common.utils import setup_imports, setup_logging
     from fairchem.core.datasets.atomic_data import AtomicData, atomicdata_list_to_batch
+    from fairchem.core.units.mlip_unit.api.inference import InferenceSettings
 
 except ImportError as exc:
     warnings.warn(f"FairChem import failed: {traceback.format_exc()}", stacklevel=2)
@@ -65,6 +66,7 @@ class FairChemModel(ModelInterface):
         _device (torch.device): Device where computation is performed
         _dtype (torch.dtype): Data type used for computation
         _compute_stress (bool): Whether to compute stress tensor
+        _compute_per_atom_energies (bool): Whether to compute per-atom potential energies
         implemented_properties (list): Model outputs the model can compute
 
     Examples:
@@ -81,6 +83,7 @@ class FairChemModel(ModelInterface):
         device: torch.device | None = None,
         dtype: torch.dtype | None = None,
         compute_stress: bool = False,
+        compute_per_atom_energies: bool = False,
         task_name: UMATask | str | None = None,
     ) -> None:
         """Initialize the FairChem model.
@@ -96,6 +99,9 @@ class FairChemModel(ModelInterface):
                 defaults to CUDA if available, otherwise CPU.
             dtype (torch.dtype | None): Data type to use for computation
             compute_stress (bool): Whether to compute stress tensor
+            compute_per_atom_energies (bool): Whether to request per-atom potential
+                energies from fairchem and return them under the "energies" key.
+                When enabled, ``task_name`` must be provided.
             task_name (UMATask | str | None): Task type for UMA models (optional,
                 only needed for UMA models)
 
@@ -109,6 +115,7 @@ class FairChemModel(ModelInterface):
 
         self._dtype = dtype or torch.float32
         self._compute_stress = compute_stress
+        self._compute_per_atom_energies = compute_per_atom_energies
         self._compute_forces = True
         self._memory_scales_with = "n_atoms"
 
@@ -132,6 +139,22 @@ class FairChemModel(ModelInterface):
         device_str = str(self._device)
         self.task_name = task_name
 
+        inference_settings: InferenceSettings | str = "default"
+        if self._compute_per_atom_energies:
+            if self.task_name is None:
+                raise ValueError(
+                    "compute_per_atom_energies=True requires task_name to be set "
+                    "(e.g. task_name='omat')."
+                )
+            if not hasattr(InferenceSettings(), "predict_untrained_energies"):
+                raise RuntimeError(
+                    "compute_per_atom_energies=True requires a fairchem-core build "
+                    "with predict_untrained_energies support."
+                )
+            inference_settings = InferenceSettings(
+                predict_untrained_energies={self.task_name.value}
+            )
+
         # Create efficient batch predictor for fast inference
         if model in pretrained_mlip.available_models:
             cache_dir: str | Path | None = model_cache_dir
@@ -141,14 +164,23 @@ class FairChemModel(ModelInterface):
                 and cache_dir.exists()
             ):
                 self.predictor = pretrained_mlip.get_predict_unit(
-                    model, device=device_str, cache_dir=cache_dir
+                    model,
+                    device=device_str,
+                    cache_dir=cache_dir,
+                    inference_settings=inference_settings,
                 )
             else:
                 self.predictor = pretrained_mlip.get_predict_unit(
-                    model, device=device_str
+                    model,
+                    device=device_str,
+                    inference_settings=inference_settings,
                 )
         elif os.path.isfile(model):
-            self.predictor = pretrained_mlip.load_predict_unit(model, device=device_str)
+            self.predictor = pretrained_mlip.load_predict_unit(
+                model,
+                device=device_str,
+                inference_settings=inference_settings,
+            )
         else:
             raise ValueError(
                 f"Invalid model name or checkpoint path: {model}. "
@@ -161,6 +193,8 @@ class FairChemModel(ModelInterface):
         self.implemented_properties = ["energy", "forces"]
         if compute_stress:
             self.implemented_properties.append("stress")
+        if compute_per_atom_energies:
+            self.implemented_properties.append("energies")
 
     @property
     def dtype(self) -> torch.dtype:
@@ -185,6 +219,7 @@ class FairChemModel(ModelInterface):
                 - energy (torch.Tensor): Energy with shape [batch_size]
                 - forces (torch.Tensor): Forces with shape [n_atoms, 3]
                 - stress (torch.Tensor): Stress tensor with shape [batch_size, 3, 3]
+                - energies (torch.Tensor): Per-atom potential energies with shape [n_atoms]
         """
         sim_state = state
 
@@ -249,6 +284,14 @@ class FairChemModel(ModelInterface):
         results: dict[str, torch.Tensor] = {}
         results["energy"] = predictions["energy"].to(dtype=self._dtype)
         results["forces"] = predictions["forces"].to(dtype=self._dtype)
+
+        if self._compute_per_atom_energies:
+            if "energies" not in predictions:
+                raise KeyError(
+                    "Per-atom energies were requested but fairchem predictor did "
+                    "not return the 'energies' property."
+                )
+            results["energies"] = predictions["energies"].to(dtype=self._dtype)
 
         # Handle stress if requested and available
         if self._compute_stress and "stress" in predictions:
